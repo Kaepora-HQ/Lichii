@@ -97,7 +97,7 @@ Build artifacts are retained for seven days. Published GitHub Release assets rem
 
 ## Build caches
 
-`build-check.yml` and `release-binaries.yml` cache compiler objects (ccache on every platform, plus lld's ThinLTO cache for the Windows release builds), CPM downloads, the x86-64 release jobs' apt packages and fsr4-vk. A run can restore caches saved on its own ref and on `nx2`, the default branch, and the repository holds 10 GB of caches before GitHub evicts the least recently used.
+`build-check.yml` and `release-binaries.yml` cache compiler objects (ccache on every platform, plus lld's ThinLTO cache for the Windows release builds and the Zen 4 and Zen 5 Linux ones), CPM downloads, the x86-64 release jobs' apt packages and fsr4-vk. A run can restore caches saved on its own ref and on `nx2`, the default branch, and the repository holds 10 GB of caches before GitHub evicts the least recently used.
 
 So only `nx2` saves compiler, CPM and apt caches. Pull requests and branch release builds restore `nx2`'s entries and save none: their own entries helped only that ref, and with one per pull request push they filled the 10 GB and evicted the release caches, whose builds then compiled from scratch. After each save, `tools/ci/prune-caches.sh` deletes the older `nx2` entries of the same family, and each build evicts the ccache entries it didn't use, so a family's entry stays one build's size. A run on `nx2` doesn't save when it was cancelled.
 
@@ -141,6 +141,21 @@ To retrain:
 2. Run `lichii.exe` with `LLVM_PROFILE_FILE=<dir>/lichii-%m-%p.profraw`, play the scenes the profile should cover, and exit normally. Counters are written only at exit.
 3. Merge with that LLVM: `llvm-profdata merge -o lichii-windows.profdata <dir>/*.profraw`.
 4. Check that `llvm-profdata show --all-functions lichii-windows.profdata` lists names starting with `?`, then replace the file in the repository root.
+
+## The fork's Linux PGO profile
+
+The x86-64 Linux PGO packages (`linux-x86_64-pgo` and its Zen 4 and Zen 5 variants) are compiled with `-fprofile-use=lichii-linux.profdata` in place of `eglantine.profdata`. That profile is `eglantine.profdata` merged with a profile of Ocarina of Time played on x86-64 Linux. Ours is weighted to twice `eglantine.profdata`'s total count, the share Ocarina has in upstream's pull request #1909, so the code Eglantine's profile covered keeps some weight.
+
+The session behind it is about 66,700 frames of play in two rounds of nine starts. Each start goes to one place: a new game's opening, Link's house with a save from the menu, Kokiri Forest, Hyrule Field, Castle Town, the Bazaar's keeper, the Deku Tree's first room and its chest, Dodongo's Cavern, and Zora's Domain. Each start begins with the title's pipeline cache empty. A start recompiles every pipeline in that cache, at boot or in the background, and with a full cache the shader compiler took half the counts, though it takes almost none of play.
+
+As for Windows, an older profile only produces warnings. A function that changed after the training loses its counts and is compiled as in the plain build. A function the training built and never ran is marked cold: it is optimized for size and placed away from the hot code.
+
+To retrain:
+
+1. Configure as the `linux-x86_64-pgo` job does, with `-fprofile-generate=<dir> -fprofile-update=atomic -mllvm -runtime-counter-relocation` in place of `-fprofile-use`, keeping its `-mllvm -static-func-strip-dirname-prefix` and `--gcc-install-dir`, and with `-DENABLE_WERROR=OFF`, so that a warning only this build's compiler or libraries raise does not stop it. Build `lichii`. Without the system's OpenSSL, configure builds OpenSSL with plain `clang`, so set `CC` and `CXX` to the same clang.
+2. Run it with `LLVM_PROFILE_FILE=<dir>/lichii-%p.profraw`, play, and exit normally. Counters are written only at exit.
+3. Merge with the same LLVM: `llvm-profdata merge -o ocarina.profdata <dir>/*.profraw`.
+4. Merge with `eglantine.profdata`, choosing `-weighted-input=` weights that make ours about twice its total count (`llvm-profdata show` prints each total). Replace `lichii-linux.profdata` in the repository root.
 
 ## Release naming
 

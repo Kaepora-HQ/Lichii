@@ -42,7 +42,8 @@ permissions:
 
 # Clang major the Linux PGO build uses, from apt.llvm.org. A profile is written by a current clang
 # and an older reader refuses it, so this has to stay at or above whatever produced
-# eglantine.profdata (LLVM 23); bump it when a refreshed profile needs a newer LLVM.
+# eglantine.profdata and lichii-linux.profdata (LLVM 23); bump it when a refreshed profile needs a
+# newer LLVM.
 env:
   PGO_LLVM_VERSION: "23"
   # The Linux PGO summary warns when the build gives more missing-profile warnings than
@@ -143,16 +144,29 @@ jobs:
         include:
           - platform: linux-x86_64
             runner: ubuntu-24.04
-          # Linux x86-64 PGO builds the same programs with clang against eglantine.profdata (see
-          # docs/CI.md). Eden's profile (Eden-CI/PGO) comes from Switch 1 games: with it Mario
-          # Kart World ran at about half the speed of the normal build, with eglantine.profdata at
-          # about the same speed. Both Windows builds are clang-cl with ThinLTO; windows-x86_64-pgo
+          # Linux x86-64 PGO builds the same programs with clang against lichii-linux.profdata,
+          # eglantine.profdata merged with Ocarina of Time played on x86-64 Linux (see docs/CI.md).
+          # Eden's profile (Eden-CI/PGO) comes from Switch 1 games: with it Mario Kart World ran at
+          # about half the speed of the normal build, with eglantine.profdata at about the same
+          # speed. Both Windows builds are clang-cl with ThinLTO; windows-x86_64-pgo
           # adds lichii-windows.profdata, an MSVC-ABI profile trained on Ocarina of Time (see
           # docs/CI.md). MSVC still builds for development.
           - platform: linux-x86_64-pgo
             runner: ubuntu-24.04
             pgo: true
-            profile: eglantine.profdata
+            profile: lichii-linux.profdata
+          - platform: linux-x86_64-zen4-pgo
+            runner: ubuntu-24.04
+            pgo: true
+            profile: lichii-linux.profdata
+            march: znver4
+            thinlto: true
+          - platform: linux-x86_64-zen5-pgo
+            runner: ubuntu-24.04
+            pgo: true
+            profile: lichii-linux.profdata
+            march: znver5
+            thinlto: true
           - platform: windows-x86_64
             runner: windows-2022
           - platform: windows-x86_64-pgo
@@ -444,6 +458,14 @@ jobs:
               -Wbackend-plugin -Wno-error=backend-plugin \
               -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date \
               --gcc-install-dir=$gcc_dir"
+            profile+="${{ matrix.march && format(' -march={0} -mtune={0}', matrix.march) || '' }}"
+            if [ '${{ matrix.thinlto }}' = true ]; then
+              # CMake archives ThinLTO's bitcode with llvm-ar. lld keeps each module's code in .lto-cache,
+              # which the compiler cache saves, so a link only recompiles the modules that changed.
+              sudo apt-get install -y --no-install-recommends "llvm-$PGO_LLVM_VERSION"
+              flags+=(-DENABLE_LTO=ON "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=-Wl,--thinlto-jobs=all \
+                -Wl,--thinlto-cache-dir=$PWD/.lto-cache -Wl,--thinlto-cache-policy=cache_size_bytes=1500m")
+            fi
             # CMake passes CMAKE_CXX_FLAGS to the link step too, so that GCC's crt files and libgcc
             # are linked; libstdc++.so.6 is the system's single copy either way.
             flags+=(
@@ -989,7 +1011,7 @@ jobs:
           }
           pgo_note=""
           if [[ -n "$has_pgo" ]]; then
-            pgo_note="The PGO builds are the same programs compiled with profile-guided optimization. Linux uses clang with Eglantine's profile; Windows uses clang-cl and ThinLTO with a profile trained in Lichii on Ocarina of Time, so other games gain less. Prefer them when your CPU supports it."
+            pgo_note="The PGO builds are the same programs compiled with profile-guided optimization. Linux uses clang with Eglantine's profile merged with one trained in Lichii on Ocarina of Time; Windows uses clang-cl and ThinLTO with a profile trained in Lichii on Ocarina of Time, so other games gain less. Prefer them when your CPU supports it."
           fi
 
           cat > notes.md <<EOF
@@ -1003,6 +1025,8 @@ jobs:
 
           $({
             row amd64 "$(appimage_tar lichii-linux-x86_64)" "$(appimage_tar lichii-linux-x86_64-pgo)" "Make the AppImage executable (\`chmod +x\`) and run it"
+            row "amd64, AMD Zen 4 or Zen 5" "" "$(appimage_tar lichii-linux-x86_64-zen4-pgo)" "Built with ThinLTO. Only for an AMD processor of the Zen 4 or Zen 5 architecture. The series number does not tell it: some Ryzen 7000 laptop processors are Zen 2 or Zen 3. AMD's page for your processor names its architecture."
+            row "amd64, AMD Zen 5" "" "$(appimage_tar lichii-linux-x86_64-zen5-pgo)" "Built with ThinLTO. Only for an AMD processor of the Zen 5 architecture: it does not run on Zen 4. The series number does not tell it. AMD's page for your processor names its architecture."
             row "ARM (aarch64)" "$(appimage_tar lichii-linux-aarch64)" "" ""
           } | table)
 
