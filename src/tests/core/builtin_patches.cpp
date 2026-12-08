@@ -466,6 +466,65 @@ TEST_CASE("Built-in Max Resolution patch is listed and loaded for Ocarina's main
 
 namespace {
 
+constexpr std::string_view TexturePool = "Texture Pool x2 (built-in)";
+constexpr FileSys::PatchManager::BuildID Ocarina100BuildId{
+    0x33, 0xFA, 0x6C, 0x2C, 0x23, 0x84, 0x82, 0x82, 0xA7, 0x7E,
+    0x8B, 0x88, 0xA0, 0xA9, 0x3F, 0x48, 0x87, 0xC5, 0x59, 0x20,
+};
+constexpr u32 Text100Size = 0x3BE6850;
+constexpr u32 ReadOnly100Location = 0x3BE7000;
+constexpr size_t MaxResolution100Offset = sizeof(Loader::NSOHeader) + 0x7E7F10;
+constexpr u32 MaxResolution100Tbz = 0x36004228;    // tbz w8, #0, main+0x7E8754
+constexpr u32 MaxResolution100Branch = 0x14000211; // b main+0x7E8754
+constexpr size_t TexturePool100Offset = sizeof(Loader::NSOHeader) + 0xB8FF8C;
+constexpr u32 TexturePoolStore = 0xA90127E8;   // stp x8, x9, [sp, #0x10]
+constexpr u32 TexturePool100Call = 0x94C15B4D; // bl main+0x3BE6CC0
+constexpr size_t TexturePool100RoutineOffset = sizeof(Loader::NSOHeader) + 0x3BE6CC0;
+
+std::vector<u8> MakeMain100() {
+    std::vector<u8> nso(sizeof(Loader::NSOHeader) + ReadOnly100Location);
+    Loader::NSOHeader header{};
+    header.magic = Common::MakeMagic('N', 'S', 'O', '0');
+    header.build_id = Ocarina100BuildId;
+    header.segments[0].size = Text100Size;
+    header.segments[1].location = ReadOnly100Location;
+    std::memcpy(nso.data(), &header, sizeof(header));
+    std::memcpy(nso.data() + MaxResolution100Offset, &MaxResolution100Tbz, sizeof(u32));
+    std::memcpy(nso.data() + TexturePool100Offset, &TexturePoolStore, sizeof(u32));
+    return nso;
+}
+
+} // Anonymous namespace
+
+TEST_CASE("Built-in Max Resolution and Texture Pool x2 apply to Ocarina 1.0.0", "[patch_manager]") {
+    PatchManagerTestContext context;
+    const auto manager = context.Manager();
+    REQUIRE(manager.HasNSOPatch(Ocarina100BuildId, "main"));
+
+    const auto patched = manager.PatchNSO(MakeMain100(), "main");
+    CHECK(WordAt(patched, MaxResolution100Offset) == MaxResolution100Branch);
+    CHECK(WordAt(patched, TexturePool100Offset) == TexturePool100Call);
+    CHECK(Common::HexToString(std::span{patched}.subspan(TexturePool100RoutineOffset, 12)) ==
+          "08F97FD3E82701A9C0035FD6");
+}
+
+TEST_CASE("Ocarina's Max Resolution and Texture Pool x2 are one Add-On each for both builds",
+          "[patch_manager]") {
+    PatchManagerTestContext context;
+    const auto manager = context.Manager();
+    const auto patches = manager.GetPatches();
+    CHECK(std::ranges::count(patches, MaxResolution, &FileSys::Patch::name) == 1);
+    CHECK(std::ranges::count(patches, TexturePool, &FileSys::Patch::name) == 1);
+
+    Settings::values.disabled_addons[OcarinaTitleId] = {std::string{MaxResolution},
+                                                        std::string{TexturePool}};
+    const auto patched = manager.PatchNSO(MakeMain100(), "main");
+    CHECK(WordAt(patched, MaxResolution100Offset) == MaxResolution100Tbz);
+    CHECK(WordAt(patched, TexturePool100Offset) == TexturePoolStore);
+}
+
+namespace {
+
 // The three "frame rate over 100" branches FPS Unlock removes, with their original words.
 constexpr std::array<std::pair<size_t, u32>, 3> GroundVelocityBranches{{
     {sizeof(Loader::NSOHeader) + 0x13A070, 0x5400196C},

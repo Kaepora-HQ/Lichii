@@ -107,12 +107,18 @@ struct BuiltinPatch {
 };
 
 constexpr std::string_view MAX_RESOLUTION_NAME = "Max Resolution (built-in)";
+constexpr std::string_view TEXTURE_POOL_NAME = "Texture Pool x2 (built-in)";
 constexpr std::string_view FPS_UNLOCK_NAME = "FPS Unlock (built-in)";
 
 constexpr std::array<u8, 4> MAX_RESOLUTION_ORIGINAL{0xE8, 0x41, 0x00, 0x36};
 constexpr std::array<u8, 4> MAX_RESOLUTION_BRANCH{0x0F, 0x02, 0x00, 0x14};
 constexpr std::array MAX_RESOLUTION_RECORDS{
     BuiltinPatchRecord{0x805BD0, MAX_RESOLUTION_BRANCH, MAX_RESOLUTION_ORIGINAL},
+};
+constexpr std::array<u8, 4> MAX_RESOLUTION_ORIGINAL_1_0_0{0x28, 0x42, 0x00, 0x36};
+constexpr std::array<u8, 4> MAX_RESOLUTION_BRANCH_1_0_0{0x11, 0x02, 0x00, 0x14};
+constexpr std::array MAX_RESOLUTION_RECORDS_1_0_0{
+    BuiltinPatchRecord{0x7E7F10, MAX_RESOLUTION_BRANCH_1_0_0, MAX_RESOLUTION_ORIGINAL_1_0_0},
 };
 
 // ProfessorTee's render scales (#903): Max Resolution's fixed-scale path returns 1.0 of 2560x1440
@@ -142,6 +148,13 @@ constexpr std::array<u8, 12> TEXTURE_POOL_ROUTINE{
 constexpr std::array TEXTURE_POOL_RECORDS{
     BuiltinPatchRecord{0xC2A36C, TEXTURE_POOL_CALL, TEXTURE_POOL_ORIGINAL},
     BuiltinPatchRecord{0x3C462C0, TEXTURE_POOL_ROUTINE, {}, true},
+};
+// The KaeGae registry gives 1.0.0's padding from 0x3BE6900 to 0x3BE6A54 to KaeGae Core and
+// sloperinaGZ, and a routine inside a mod's bytes is skipped: 0x3BE6CC0 is clear of both.
+constexpr std::array<u8, 4> TEXTURE_POOL_CALL_1_0_0{0x4D, 0x5B, 0xC1, 0x94};
+constexpr std::array TEXTURE_POOL_RECORDS_1_0_0{
+    BuiltinPatchRecord{0xB8FF8C, TEXTURE_POOL_CALL_1_0_0, TEXTURE_POOL_ORIGINAL},
+    BuiltinPatchRecord{0x3BE6CC0, TEXTURE_POOL_ROUTINE, {}, true},
 };
 
 constexpr std::array<u8, 4> DYNAMIC_FPS_ORIGINAL{0x28, 0x18, 0x20, 0x1E};
@@ -750,14 +763,28 @@ constexpr std::array BUILTIN_PATCHES{
         .build_id = "E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348",
         .records = MAX_RESOLUTION_RECORDS,
     },
+    BuiltinPatch{
+        .name = MAX_RESOLUTION_NAME,
+        .title_id = 0x0400486024DEC000,
+        .module = "main",
+        .build_id = "33FA6C2C23848282A77E8B88A0A93F4887C55920",
+        .records = MAX_RESOLUTION_RECORDS_1_0_0,
+    },
     // With Max Resolution the guard house outgrows the initial pool and dereferences a null
     // allocation.
     BuiltinPatch{
-        .name = "Texture Pool x2 (built-in)",
+        .name = TEXTURE_POOL_NAME,
         .title_id = 0x0400486024DEC000,
         .module = "main",
         .build_id = "E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348",
         .records = TEXTURE_POOL_RECORDS,
+    },
+    BuiltinPatch{
+        .name = TEXTURE_POOL_NAME,
+        .title_id = 0x0400486024DEC000,
+        .module = "main",
+        .build_id = "33FA6C2C23848282A77E8B88A0A93F4887C55920",
+        .records = TEXTURE_POOL_RECORDS_1_0_0,
     },
     // Dark's routine with a tail that also lowers the step above 60 fps, so the game keeps real
     // speed at any frame rate limit (Settings frame_rate_limit).
@@ -953,6 +980,15 @@ VirtualDir FindSubdirectoryCaseless(const VirtualDir dir, std::string_view name)
 
     return nullptr;
 #endif
+}
+
+// Without the zero bytes that pad a shorter id to the header's 0x20.
+std::string BuildIdHex(const PatchManager::BuildID& build_id) {
+    auto hex = Common::HexToString(build_id);
+    while (hex.ends_with("00")) {
+        hex.resize(hex.size() - 2);
+    }
+    return hex;
 }
 
 std::optional<std::vector<Core::Memory::CheatEntry>> ReadCheatFileFromFolder(
@@ -1383,8 +1419,7 @@ std::vector<u8> PatchManager::PatchNSO(const std::vector<u8>& nso, const std::st
         return nso;
     }
 
-    const auto build_id_raw = Common::HexToString(header.build_id);
-    const auto build_id = build_id_raw.substr(0, build_id_raw.find_last_not_of('0') + 1);
+    const auto build_id = BuildIdHex(header.build_id);
 
     if (Settings::values.dump_nso) {
         LOG_INFO(Loader, "Dumping NSO for name={}, build_id={}, title_id={:016X}", name, build_id,
@@ -1673,8 +1708,7 @@ std::vector<u8> PatchManager::PatchNSO(const std::vector<u8>& nso, const std::st
 }
 
 bool PatchManager::HasNSOPatch(const BuildID& build_id_, std::string_view name) const {
-    const auto build_id_raw = Common::HexToString(build_id_);
-    const auto build_id = build_id_raw.substr(0, build_id_raw.find_last_not_of('0') + 1);
+    const auto build_id = BuildIdHex(build_id_);
 
     LOG_INFO(Loader, "Querying NSO patch existence for build_id={}, name={}", build_id, name);
 
@@ -2229,6 +2263,12 @@ std::vector<Patch> PatchManager::GetPatches(VirtualFile update_raw) const {
 
     for (const auto& patch : BUILTIN_PATCHES) {
         if (patch.title_id != title_id || patch.dlss_quality || !patch.requires_patch.empty()) {
+            continue;
+        }
+        const auto first = std::ranges::find_if(BUILTIN_PATCHES, [&](const BuiltinPatch& other) {
+            return other.title_id == title_id && other.name == patch.name;
+        });
+        if (&*first != &patch) {
             continue;
         }
         const auto is_disabled = [&](std::string_view name) {
