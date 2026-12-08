@@ -1642,6 +1642,115 @@ TEST_CASE("Built-in text speed is off until checked in Add-Ons", "[patch_manager
     }
 }
 
+namespace {
+
+struct TextSpeed {
+    std::string_view name;
+    u32 scale;
+};
+constexpr TextSpeed TextSpeedInstant{"Text Speed Instant (built-in)", 0x49742400}; // 1e6f
+constexpr TextSpeed TextSpeed4x{"Text Speed 4x (built-in)", 0x40800000};           // 4.0f
+constexpr TextSpeed TextSpeed2x{"Text Speed 2x (built-in)", 0x40000000};           // 2.0f
+constexpr std::array TextSpeeds{TextSpeedInstant, TextSpeed4x, TextSpeed2x};
+constexpr size_t TextSpeedSite = sizeof(Loader::NSOHeader) + 0xAFE1B4;
+constexpr size_t TextSpeedScale = sizeof(Loader::NSOHeader) + 0x3C46F10;
+constexpr u32 TextSpeedLdrh = 0x7940DE69;   // ldrh w9, [x19, #0x6e]
+constexpr u32 TextSpeedBranch = 0x14C52353; // b main+0x3C46F00
+constexpr size_t TextSpeed100Site = 0x4C14F4;
+constexpr size_t TextSpeed100Routine = 0x3BE6DE8;
+constexpr u32 TextSpeed100Ldrh = 0x7940DA69;   // ldrh w9, [x19, #0x6c]
+constexpr u32 TextSpeed100Branch = 0x14DC963D; // b main+0x3BE6DE8
+
+std::vector<u8> MakeTextMain() {
+    auto nso = MakeDynamicMain();
+    std::memcpy(nso.data() + TextSpeedSite, &TextSpeedLdrh, sizeof(u32));
+    return nso;
+}
+
+std::vector<u8> MakeTextMain100() {
+    auto nso = MakeFpsMain100();
+    std::memcpy(nso.data() + Main100Offset(TextSpeed100Site), &TextSpeed100Ldrh, sizeof(u32));
+    return nso;
+}
+
+void CheckText100(const std::vector<u8>& patched, u32 scale) {
+    CHECK(WordAt(patched, Main100Offset(TextSpeed100Site)) == TextSpeed100Branch);
+    CHECK(Hex100(patched, TextSpeed100Routine, 16) == "9000001C0008301E69DA4079C1692317");
+    CHECK(WordAt(patched, Main100Offset(TextSpeed100Routine + 16)) == scale);
+}
+
+} // Anonymous namespace
+
+TEST_CASE("Built-in text speed is off until checked on Ocarina 1.0.0", "[patch_manager]") {
+    PatchManagerTestContext context;
+    const auto manager = context.Manager();
+    const auto nso = MakeTextMain100();
+
+    SECTION("Unchecked, the site and the padding stay as they are") {
+        const auto patched = manager.PatchNSO(nso, "main");
+        CHECK(WordAt(patched, Main100Offset(TextSpeed100Site)) == TextSpeed100Ldrh);
+        CHECK(Hex100(patched, TextSpeed100Routine, 20) == std::string(40, '0'));
+    }
+
+    SECTION("Each speed branches to the routine with its scale once checked") {
+        for (const auto& speed : TextSpeeds) {
+            Settings::values.disabled_addons[OcarinaTitleId] = {
+                FileSys::EnabledAddonKey(speed.name)};
+            CheckText100(manager.PatchNSO(nso, "main"), speed.scale);
+        }
+    }
+
+    SECTION("With more than one checked, the fastest applies") {
+        Settings::values.disabled_addons[OcarinaTitleId] = {
+            FileSys::EnabledAddonKey(TextSpeed2x.name), FileSys::EnabledAddonKey(TextSpeed4x.name)};
+        CheckText100(manager.PatchNSO(nso, "main"), TextSpeed4x.scale);
+        Settings::values.disabled_addons[OcarinaTitleId].push_back(
+            FileSys::EnabledAddonKey(TextSpeedInstant.name));
+        CheckText100(manager.PatchNSO(nso, "main"), TextSpeedInstant.scale);
+    }
+}
+
+TEST_CASE("Each text speed is one Add-On that switches on and off once for both builds",
+          "[patch_manager]") {
+    PatchManagerTestContext context;
+    const auto manager = context.Manager();
+    const auto main = MakeTextMain();
+    const auto main100 = MakeTextMain100();
+    const auto check_only = [&](std::string_view checked) {
+        std::vector<std::string> unchecked;
+        for (const auto& patch : manager.GetPatches()) {
+            if (patch.off_by_default && patch.name != checked) {
+                unchecked.push_back(patch.name);
+            }
+        }
+        Settings::values.disabled_addons[OcarinaTitleId] =
+            FileSys::StoredDisabledAddons(OcarinaTitleId, std::move(unchecked));
+    };
+    const auto listed_on = [&](std::string_view name) {
+        const auto patches = manager.GetPatches();
+        REQUIRE(std::ranges::count(patches, name, &FileSys::Patch::name) == 1);
+        return std::ranges::find(patches, name, &FileSys::Patch::name)->enabled;
+    };
+
+    check_only(TextSpeed4x.name);
+    for (const auto& speed : TextSpeeds) {
+        CHECK(listed_on(speed.name) == (speed.name == TextSpeed4x.name));
+    }
+    const auto patched = manager.PatchNSO(main, "main");
+    CHECK(WordAt(patched, TextSpeedSite) == TextSpeedBranch);
+    CHECK(WordAt(patched, TextSpeedScale) == TextSpeed4x.scale);
+    CheckText100(manager.PatchNSO(main100, "main"), TextSpeed4x.scale);
+
+    check_only({});
+    CHECK(Settings::values.disabled_addons[OcarinaTitleId].empty());
+    for (const auto& speed : TextSpeeds) {
+        CHECK_FALSE(listed_on(speed.name));
+    }
+    CHECK(WordAt(manager.PatchNSO(main, "main"), TextSpeedSite) == TextSpeedLdrh);
+    CHECK(WordAt(manager.PatchNSO(main100, "main"), Main100Offset(TextSpeed100Site)) ==
+          TextSpeed100Ldrh);
+}
+
 TEST_CASE("FPS Unlock guards the OoT day/night clock carry", "[patch_manager][oot_carry]") {
     constexpr size_t Site = sizeof(Loader::NSOHeader) + 0x3CDFC0;
     constexpr size_t Entry = sizeof(Loader::NSOHeader) + 0x177DAE4;

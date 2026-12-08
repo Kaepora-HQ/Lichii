@@ -832,6 +832,30 @@ constexpr std::array TEXT_SPEED_INSTANT_RECORDS{
     BuiltinPatchRecord{TEXT_SPEED_SITE, TEXT_SPEED_BRANCH, TEXT_SPEED_ORIGINAL},
     BuiltinPatchRecord{TEXT_SPEED_CAVE, TEXT_SPEED_INSTANT_CAVE, {}, true},
 };
+constexpr size_t TEXT_SPEED_SITE_1_0_0 = 0x4C14F4;
+constexpr size_t TEXT_SPEED_CAVE_1_0_0 = 0x3BE6DE8;
+// ldrh w9, [x19, #0x6c]
+constexpr std::array<u8, 4> TEXT_SPEED_ORIGINAL_1_0_0{0x69, 0xDA, 0x40, 0x79};
+constexpr std::array<u8, 4> TEXT_SPEED_BRANCH_1_0_0{0x3D, 0x96, 0xDC, 0x14}; // b main+0x3BE6DE8
+// ldrh w9, [x19, #0x6c] ; b main+0x4C14F8
+constexpr auto TEXT_SPEED_2X_CAVE_1_0_0 =
+    WithWords(TEXT_SPEED_2X_CAVE, {{0x8, 0x7940DA69}, {0xC, 0x172369C1}});
+constexpr auto TEXT_SPEED_4X_CAVE_1_0_0 =
+    WithWords(TEXT_SPEED_4X_CAVE, {{0x8, 0x7940DA69}, {0xC, 0x172369C1}});
+constexpr auto TEXT_SPEED_INSTANT_CAVE_1_0_0 =
+    WithWords(TEXT_SPEED_INSTANT_CAVE, {{0x8, 0x7940DA69}, {0xC, 0x172369C1}});
+constexpr std::array TEXT_SPEED_2X_RECORDS_1_0_0{
+    BuiltinPatchRecord{TEXT_SPEED_SITE_1_0_0, TEXT_SPEED_BRANCH_1_0_0, TEXT_SPEED_ORIGINAL_1_0_0},
+    BuiltinPatchRecord{TEXT_SPEED_CAVE_1_0_0, TEXT_SPEED_2X_CAVE_1_0_0, {}, true},
+};
+constexpr std::array TEXT_SPEED_4X_RECORDS_1_0_0{
+    BuiltinPatchRecord{TEXT_SPEED_SITE_1_0_0, TEXT_SPEED_BRANCH_1_0_0, TEXT_SPEED_ORIGINAL_1_0_0},
+    BuiltinPatchRecord{TEXT_SPEED_CAVE_1_0_0, TEXT_SPEED_4X_CAVE_1_0_0, {}, true},
+};
+constexpr std::array TEXT_SPEED_INSTANT_RECORDS_1_0_0{
+    BuiltinPatchRecord{TEXT_SPEED_SITE_1_0_0, TEXT_SPEED_BRANCH_1_0_0, TEXT_SPEED_ORIGINAL_1_0_0},
+    BuiltinPatchRecord{TEXT_SPEED_CAVE_1_0_0, TEXT_SPEED_INSTANT_CAVE_1_0_0, {}, true},
+};
 
 constexpr std::array<u8, 1> YOSHI_SCENE_PROFILE_ORIGINAL{0x35};
 constexpr std::array<u8, 1> YOSHI_SCENE_PROFILE_FULL{0x19};
@@ -1145,6 +1169,15 @@ constexpr std::array BUILTIN_PATCHES{
         .group = "Text Speed",
     },
     BuiltinPatch{
+        .name = "Text Speed Instant (built-in)",
+        .title_id = 0x0400486024DEC000,
+        .module = "main",
+        .build_id = "33FA6C2C23848282A77E8B88A0A93F4887C55920",
+        .records = TEXT_SPEED_INSTANT_RECORDS_1_0_0,
+        .off_by_default = true,
+        .group = "Text Speed",
+    },
+    BuiltinPatch{
         .name = "Text Speed 4x (built-in)",
         .title_id = 0x0400486024DEC000,
         .module = "main",
@@ -1154,11 +1187,29 @@ constexpr std::array BUILTIN_PATCHES{
         .group = "Text Speed",
     },
     BuiltinPatch{
+        .name = "Text Speed 4x (built-in)",
+        .title_id = 0x0400486024DEC000,
+        .module = "main",
+        .build_id = "33FA6C2C23848282A77E8B88A0A93F4887C55920",
+        .records = TEXT_SPEED_4X_RECORDS_1_0_0,
+        .off_by_default = true,
+        .group = "Text Speed",
+    },
+    BuiltinPatch{
         .name = "Text Speed 2x (built-in)",
         .title_id = 0x0400486024DEC000,
         .module = "main",
         .build_id = "E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348",
         .records = TEXT_SPEED_2X_RECORDS,
+        .off_by_default = true,
+        .group = "Text Speed",
+    },
+    BuiltinPatch{
+        .name = "Text Speed 2x (built-in)",
+        .title_id = 0x0400486024DEC000,
+        .module = "main",
+        .build_id = "33FA6C2C23848282A77E8B88A0A93F4887C55920",
+        .records = TEXT_SPEED_2X_RECORDS_1_0_0,
         .off_by_default = true,
         .group = "Text Speed",
     },
@@ -1215,6 +1266,12 @@ constexpr std::array BUILTIN_PATCHES{
     },
 };
 
+bool IsFirstRowOfName(const BuiltinPatch& patch) {
+    return &*std::ranges::find_if(BUILTIN_PATCHES, [&](const BuiltinPatch& other) {
+        return other.title_id == patch.title_id && other.name == patch.name;
+    }) == &patch;
+}
+
 } // Anonymous namespace
 
 std::string EnabledAddonKey(std::string_view name) {
@@ -1223,7 +1280,7 @@ std::string EnabledAddonKey(std::string_view name) {
 
 std::vector<std::string> StoredDisabledAddons(u64 title_id, std::vector<std::string> unchecked) {
     for (const auto& patch : BUILTIN_PATCHES) {
-        if (patch.title_id != title_id || !patch.off_by_default) {
+        if (patch.title_id != title_id || !patch.off_by_default || !IsFirstRowOfName(patch)) {
             continue;
         }
         const auto it = std::find(unchecked.begin(), unchecked.end(), patch.name);
@@ -2558,13 +2615,8 @@ std::vector<Patch> PatchManager::GetPatches(VirtualFile update_raw) const {
     }
 
     for (const auto& patch : BUILTIN_PATCHES) {
-        if (patch.title_id != title_id || patch.dlss_quality || !patch.requires_patch.empty()) {
-            continue;
-        }
-        const auto first = std::ranges::find_if(BUILTIN_PATCHES, [&](const BuiltinPatch& other) {
-            return other.title_id == title_id && other.name == patch.name;
-        });
-        if (&*first != &patch) {
+        if (patch.title_id != title_id || patch.dlss_quality || !patch.requires_patch.empty() ||
+            !IsFirstRowOfName(patch)) {
             continue;
         }
         const auto is_disabled = [&](std::string_view name) {
