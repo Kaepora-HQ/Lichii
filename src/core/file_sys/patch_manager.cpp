@@ -7,8 +7,10 @@
 #include <array>
 #include <cstddef>
 #include <cstring>
+#include <initializer_list>
 #include <optional>
 #include <span>
+#include <utility>
 
 #include "common/assert.h"
 #include "common/hex_util.h"
@@ -105,6 +107,23 @@ struct BuiltinPatch {
     std::string_view group{};
     std::string_view description{};
 };
+
+// The copy goes byte by byte: GCC 15 and 16 zero most of a source of 130 bytes or more when a
+// constant expression copies the array whole and then changes the copy.
+template <size_t N>
+constexpr std::array<u8, N> WithWords(const std::array<u8, N>& source,
+                                      std::initializer_list<std::pair<size_t, u32>> words) {
+    std::array<u8, N> bytes{};
+    for (size_t i = 0; i < N; ++i) {
+        bytes[i] = source[i];
+    }
+    for (const auto& [offset, word] : words) {
+        for (size_t i = 0; i < sizeof(u32); ++i) {
+            bytes[offset + i] = static_cast<u8>(word >> (8 * i));
+        }
+    }
+    return bytes;
+}
 
 constexpr std::string_view MAX_RESOLUTION_NAME = "Max Resolution (built-in)";
 constexpr std::string_view TEXTURE_POOL_NAME = "Texture Pool x2 (built-in)";
@@ -248,6 +267,23 @@ constexpr std::array DYNAMIC_FPS_RECORDS{
     BuiltinPatchRecord{0x475F8, WATER_STEPS_CALL, WATER_STEPS_ORIGINAL},
     BuiltinPatchRecord{0x4760C, WATER_MUL_NOP, WATER_MUL_ORIGINAL},
     BuiltinPatchRecord{0x3C46300, WATER_STEPS_ROUTINE, {}, true},
+};
+constexpr std::array<u8, 4> DYNAMIC_FPS_CALL_1_0_0{0x7E, 0xC4, 0xD4, 0x94}; // bl main+0x3BE6C00
+
+constexpr auto DYNAMIC_FPS_ROUTINE_1_0_0 =
+    WithWords(DYNAMIC_FPS_ROUTINE, {{0x4, 0xB000924A}}); // adrp x10, main+0x4E2F000
+
+constexpr std::array<u8, 4> WATER_STEPS_CALL_1_0_0{0xB6, 0x6E, 0xED, 0x94}; // bl main+0x3BE6D00
+
+constexpr auto WATER_STEPS_ROUTINE_1_0_0 =
+    WithWords(WATER_STEPS_ROUTINE, {{0x10, 0xB0009249}}); // adrp x9, main+0x4E2F000
+
+constexpr std::array DYNAMIC_FPS_RECORDS_1_0_0{
+    BuiltinPatchRecord{0x6B5A08, DYNAMIC_FPS_CALL_1_0_0, DYNAMIC_FPS_ORIGINAL},
+    BuiltinPatchRecord{0x3BE6C00, DYNAMIC_FPS_ROUTINE_1_0_0, {}, true},
+    BuiltinPatchRecord{0x8B228, WATER_STEPS_CALL_1_0_0, WATER_STEPS_ORIGINAL},
+    BuiltinPatchRecord{0x8B22C, WATER_MUL_NOP, WATER_MUL_ORIGINAL},
+    BuiltinPatchRecord{0x3BE6D00, WATER_STEPS_ROUTINE_1_0_0, {}, true},
 };
 
 // Truncated steps stall the pickup window count-up and ocarina playback tick above 60 fps.
@@ -436,6 +472,18 @@ constexpr std::array EPONA_JUMP_RECORDS{
     BuiltinPatchRecord{EPONA_JUMP_HOOK_OFFSET, EPONA_JUMP_BRANCH, EPONA_JUMP_ORIGINAL},
     BuiltinPatchRecord{EPONA_JUMP_CAVE_OFFSET, EPONA_JUMP_ROUTINE, {}, true},
 };
+constexpr std::array<u8, 4> EPONA_JUMP_BRANCH_1_0_0{0x94, 0xFF, 0x3F, 0x14}; // b main+0x3BE6DA0
+
+constexpr auto EPONA_JUMP_ROUTINE_1_0_0 =
+    WithWords(EPONA_JUMP_ROUTINE, {{0x4, 0xD00091E9},    // adrp x9, main+0x4E24000
+                                   {0x8, 0xF9436129},    // ldr x9, [x9, #0x6c0]
+                                   {0x40, 0x17C0005D},   // b main+0x2BE6F54
+                                   {0x44, 0x17C00065}}); // b main+0x2BE6F78
+
+constexpr std::array EPONA_JUMP_RECORDS_1_0_0{
+    BuiltinPatchRecord{0x2BE6F50, EPONA_JUMP_BRANCH_1_0_0, EPONA_JUMP_ORIGINAL},
+    BuiltinPatchRecord{0x3BE6DA0, EPONA_JUMP_ROUTINE_1_0_0, {}, true},
+};
 
 // The physics world's solver steps (port of Hookshot's fix by hckrman101, Z-TOON/Hookshot
 // 8fcc8c22b9, GPL-3.0): each update the game sets them to (int)(step * the steps of a 60 fps
@@ -506,6 +554,142 @@ constexpr std::array FPS_UNLOCK_RECORDS{
     BuiltinPatchRecord{0x3C46B00, CLOTH_DT_ROUTINE_S0, {}, true},
     BuiltinPatchRecord{0x3C46B30, CLOTH_DT_ROUTINE_S2, {}, true},
 };
+constexpr auto FPS_UNLOCK_ROUTINE_1_0_0 =
+    WithWords(FPS_UNLOCK_ROUTINE, {{0x4, 0xB000924A}}); // adrp x10, main+0x4E2F000
+
+constexpr std::array<u8, 4> SOUND_ENTRY_BRANCH_1_0_0{0x88, 0x91, 0xE0, 0x14}; // b main+0x3BE6880
+constexpr std::array<u8, 4> SOUND_STEP_CALL_1_0_0{0x7B, 0x92, 0xE0, 0x94};    // bl main+0x3BE6C80
+
+constexpr auto SOUND_GATE_1_0_0 =
+    WithWords(SOUND_GATE, {{0x0, 0xB0009250},    // adrp x16, main+0x4E2F000
+                           {0xC, 0xD0008189},    // adrp x9, main+0x4C18000
+                           {0x10, 0xF945F529},   // ldr x9, [x9, #0xbe8]
+                           {0x74, 0x171F6E5C}}); // b main+0x3C2264
+
+constexpr std::array<u8, 4> STEP_HUD_HOOK_1_0_0{0x54, 0xD6, 0xE3, 0x14};     // b main+0x3BE6F00
+constexpr std::array<u8, 4> STEP_HUD_ORIGINAL_1_0_0{0x0B, 0x00, 0x38, 0x1E}; // fcvtzs w11, s0
+
+constexpr auto STEP_HUD_ROUTINE_1_0_0 =
+    WithWords(STEP_HUD_ROUTINE, {{0x14, 0x2A0D03EB},   // mov w11, w13
+                                 {0x24, 0x171C29A4}}); // b main+0x2F15B4
+
+constexpr std::array<u8, 4> STEP_REPLAY_HOOK_1_0_0{0x06, 0xCB, 0x26, 0x14}; // b main+0x3BE6F28
+
+constexpr auto STEP_REPLAY_ROUTINE_1_0_0 =
+    WithWords(STEP_REPLAY_ROUTINE, {{0x24, 0x17D934F2}}); // b main+0x3234314
+
+constexpr auto STEP_HITSTOP_HOOK_1_0_0 =
+    WithWords(STEP_HITSTOP_HOOK, {{0x0, 0x1433A34E}}); // b main+0x3BE6F50
+
+constexpr auto STEP_HITSTOP_ROUTINE_1_0_0 =
+    WithWords(STEP_HITSTOP_ROUTINE, {{0x2C, 0x17CC5CB2}}); // b main+0x2EFE244
+
+constexpr std::array<u8, 4> STEP_AMBIENT_HOOK_1_0_0{0xDB, 0xEA, 0xDA, 0x14}; // b main+0x3BE6B60
+// add w25, w27, #0x1
+constexpr std::array<u8, 4> STEP_AMBIENT_ORIGINAL_1_0_0{0x79, 0x07, 0x00, 0x11};
+
+constexpr auto STEP_AMBIENT_ROUTINE_1_0_0 =
+    WithWords(STEP_AMBIENT_ROUTINE, {{0x10, 0xD000818E},   // adrp x14, main+0x4C18000
+                                     {0x14, 0xF945F5CE},   // ldr x14, [x14, #0xbe8]
+                                     {0x20, 0x94000100},   // bl main+0x3BE6F80
+                                     {0x24, 0x0B0D0379},   // add w25, w27, w13
+                                     {0x38, 0x17251518}}); // b main+0x52BFF8
+
+constexpr auto STEP_SHARED_ROUTINE_1_0_0 =
+    WithWords(STEP_SHARED_ROUTINE, {{0x4, 0x9000924E}}); // adrp x14, main+0x4E2E000
+
+// b.gt main+0x1F8ADC
+constexpr std::array<u8, 4> GROUND_VELOCITY_ORIGINAL_A_1_0_0{0x8C, 0x17, 0x00, 0x54};
+// b.gt main+0x3838C90
+constexpr std::array<u8, 4> GROUND_VELOCITY_ORIGINAL_C_1_0_0{0xCC, 0x16, 0x00, 0x54};
+
+constexpr auto TURN_SPEED_HOOK_1_0_0 =
+    WithWords(TURN_SPEED_HOOK, {{0x0, 0x14586041}}); // b main+0x3BE6B9C
+
+constexpr auto TURN_SPEED_ROUTINE_1_0_0 =
+    WithWords(TURN_SPEED_ROUTINE, {{0x14, 0x17A79FBC},   // b main+0x25CEAA0
+                                   {0x24, 0x17A79FB8}}); // b main+0x25CEAA0
+
+constexpr std::array<u8, 4> MOVIE_FRAMES_HOOK_1_0_0{0x93, 0x9E, 0x03, 0x14}; // b main+0x3BE6BC4
+
+constexpr auto MOVIE_FRAMES_ROUTINE_1_0_0 =
+    WithWords(MOVIE_FRAMES_ROUTINE, {{0x10, 0xD000818E},   // adrp x14, main+0x4C18000
+                                     {0x14, 0xF945F5CE},   // ldr x14, [x14, #0xbe8]
+                                     {0x20, 0x940000E7},   // bl main+0x3BE6F80
+                                     {0x34, 0x17FC6161}}); // b main+0x3AFF17C
+
+constexpr std::array<u8, 4> SCARECROW_RECORD_HOOK_1_0_0{0x2A, 0xBC, 0x26, 0x14}; // b main+0x3BE6AB0
+
+constexpr auto SCARECROW_RECORD_ROUTINE_1_0_0 =
+    WithWords(SCARECROW_RECORD_ROUTINE, {{0x10, 0x94000130},   // bl main+0x3BE6F80
+                                         {0x24, 0x17D943CE}}); // b main+0x3237A0C
+
+constexpr std::array<u8, 4> SCARECROW_LAST_HOOK_1_0_0{0x44, 0xCD, 0x26, 0x14}; // b main+0x3BE6AD8
+
+constexpr auto SCARECROW_LAST_ROUTINE_1_0_0 =
+    WithWords(SCARECROW_LAST_ROUTINE, {{0x10, 0x94000126},   // bl main+0x3BE6F80
+                                       {0x24, 0x17D932B4}}); // b main+0x32335CC
+
+constexpr std::array<u8, 4> CLOTH_DT_CALL_A_1_0_0{0x75, 0xD8, 0xE8, 0x94}; // bl main+0x3BE6B00
+// ldr s0, [x8, #0x28c]
+constexpr std::array<u8, 4> CLOTH_DT_ORIGINAL_A_1_0_0{0x00, 0x8D, 0x42, 0xBD};
+constexpr std::array<u8, 4> CLOTH_DT_CALL_B_1_0_0{0x27, 0x95, 0xE9, 0x94}; // bl main+0x3BE6B00
+constexpr std::array<u8, 4> CLOTH_DT_CALL_C_1_0_0{0x94, 0x68, 0x40, 0x94}; // bl main+0x3BE6B00
+constexpr std::array<u8, 4> CLOTH_DT_CALL_D_1_0_0{0x7E, 0x62, 0x40, 0x94}; // bl main+0x3BE6B30
+// ldr s2, [x8, #0x28c]
+constexpr std::array<u8, 4> CLOTH_DT_ORIGINAL_D_1_0_0{0x02, 0x8D, 0x42, 0xBD};
+
+constexpr auto CLOTH_DT_ROUTINE_S0_1_0_0 =
+    WithWords(CLOTH_DT_ROUTINE_S0, {{0x0, 0xD0008190},   // adrp x16, main+0x4C18000
+                                    {0x4, 0xF945F610}}); // ldr x16, [x16, #0xbe8]
+
+constexpr auto CLOTH_DT_ROUTINE_S2_1_0_0 =
+    WithWords(CLOTH_DT_ROUTINE_S2, {{0x0, 0xD0008190},   // adrp x16, main+0x4C18000
+                                    {0x4, 0xF945F610}}); // ldr x16, [x16, #0xbe8]
+
+constexpr std::array FPS_UNLOCK_HOOKS_1_0_0{
+    BuiltinPatchHook{"solver steps", 0x384C7E0, SOLVER_STEPS_FUNCTION_SIZE, SOLVER_STEPS_SITE,
+                     0x3BE6E00, SOLVER_STEPS_ROUTINE},
+    BuiltinPatchHook{"solver steps", 0x384D870, SOLVER_STEPS_FUNCTION_SIZE, SOLVER_STEPS_SITE,
+                     0x3BE6E80, SOLVER_STEPS_ROUTINE},
+};
+constexpr std::array FPS_UNLOCK_RECORDS_1_0_0{
+    BuiltinPatchRecord{0x6B5A08, DYNAMIC_FPS_CALL_1_0_0, DYNAMIC_FPS_ORIGINAL},
+    BuiltinPatchRecord{0x3BE6C00, FPS_UNLOCK_ROUTINE_1_0_0, {}, true},
+    BuiltinPatchRecord{0x8B228, WATER_STEPS_CALL_1_0_0, WATER_STEPS_ORIGINAL},
+    BuiltinPatchRecord{0x8B22C, WATER_MUL_NOP, WATER_MUL_ORIGINAL},
+    BuiltinPatchRecord{0x3BE6D00, WATER_STEPS_ROUTINE_1_0_0, {}, true},
+    BuiltinPatchRecord{0x3C2260, SOUND_ENTRY_BRANCH_1_0_0, SOUND_ENTRY_ORIGINAL},
+    BuiltinPatchRecord{0x3C2294, SOUND_STEP_CALL_1_0_0, SOUND_STEP_ORIGINAL},
+    BuiltinPatchRecord{0x3BE6880, SOUND_GATE_1_0_0, {}, true},
+    BuiltinPatchRecord{0x3BE6C80, SOUND_FEED, {}, true},
+    BuiltinPatchRecord{0x2F15B0, STEP_HUD_HOOK_1_0_0, STEP_HUD_ORIGINAL_1_0_0},
+    BuiltinPatchRecord{0x3BE6F00, STEP_HUD_ROUTINE_1_0_0, {}, true},
+    BuiltinPatchRecord{0x3234310, STEP_REPLAY_HOOK_1_0_0, STEP_REPLAY_ORIGINAL},
+    BuiltinPatchRecord{0x3BE6F28, STEP_REPLAY_ROUTINE_1_0_0, {}, true},
+    BuiltinPatchRecord{0x2EFE218, STEP_HITSTOP_HOOK_1_0_0, STEP_HITSTOP_ORIGINAL},
+    BuiltinPatchRecord{0x3BE6F50, STEP_HITSTOP_ROUTINE_1_0_0, {}, true},
+    BuiltinPatchRecord{0x52BFF4, STEP_AMBIENT_HOOK_1_0_0, STEP_AMBIENT_ORIGINAL_1_0_0},
+    BuiltinPatchRecord{0x3BE6B60, STEP_AMBIENT_ROUTINE_1_0_0, {}, true},
+    BuiltinPatchRecord{0x3BE6F80, STEP_SHARED_ROUTINE_1_0_0, {}, true},
+    BuiltinPatchRecord{0x1F87EC, GROUND_VELOCITY_NOP, GROUND_VELOCITY_ORIGINAL_A_1_0_0},
+    BuiltinPatchRecord{0x1F65E0, GROUND_VELOCITY_NOP, GROUND_VELOCITY_ORIGINAL_B},
+    BuiltinPatchRecord{0x38389B8, GROUND_VELOCITY_NOP, GROUND_VELOCITY_ORIGINAL_C_1_0_0},
+    BuiltinPatchRecord{0x25CEA98, TURN_SPEED_HOOK_1_0_0, TURN_SPEED_ORIGINAL},
+    BuiltinPatchRecord{0x3BE6B9C, TURN_SPEED_ROUTINE_1_0_0, {}, true},
+    BuiltinPatchRecord{0x3AFF178, MOVIE_FRAMES_HOOK_1_0_0, MOVIE_FRAMES_ORIGINAL},
+    BuiltinPatchRecord{0x3BE6BC4, MOVIE_FRAMES_ROUTINE_1_0_0, {}, true},
+    BuiltinPatchRecord{0x3237A08, SCARECROW_RECORD_HOOK_1_0_0, SCARECROW_CUT_ORIGINAL},
+    BuiltinPatchRecord{0x3BE6AB0, SCARECROW_RECORD_ROUTINE_1_0_0, {}, true},
+    BuiltinPatchRecord{0x32335C8, SCARECROW_LAST_HOOK_1_0_0, SCARECROW_CUT_ORIGINAL},
+    BuiltinPatchRecord{0x3BE6AD8, SCARECROW_LAST_ROUTINE_1_0_0, {}, true},
+    BuiltinPatchRecord{0x1B092C, CLOTH_DT_CALL_A_1_0_0, CLOTH_DT_ORIGINAL_A_1_0_0},
+    BuiltinPatchRecord{0x181664, CLOTH_DT_CALL_B_1_0_0, CLOTH_DT_ORIGINAL_B},
+    BuiltinPatchRecord{0x2BCC8B0, CLOTH_DT_CALL_C_1_0_0, CLOTH_DT_ORIGINAL_A_1_0_0},
+    BuiltinPatchRecord{0x2BCE138, CLOTH_DT_CALL_D_1_0_0, CLOTH_DT_ORIGINAL_D_1_0_0},
+    BuiltinPatchRecord{0x3BE6B00, CLOTH_DT_ROUTINE_S0_1_0_0, {}, true},
+    BuiltinPatchRecord{0x3BE6B30, CLOTH_DT_ROUTINE_S2_1_0_0, {}, true},
+};
 
 // Convert 2 * step to game seconds. Short steps keep a per-clock fraction (x19+0x3c);
 // all other amounts retain the retail conversion, including the ordinary 60 FPS case.
@@ -574,6 +758,37 @@ constexpr std::array CLOCK_CARRY_RECORDS{
                        std::span{CLOCK_CARRY_PADDING}.first(CLOCK_CARRY_DONE.size())},
 };
 constexpr std::array CLOCK_CARRY_STATE{BuiltinPatchState{0x4E9D000, 136}};
+// 1.0.0: the same alignment slots, 0x45D00 lower.
+constexpr std::array<u8, 4> CLOCK_CARRY_HOOK_1_0_0{0xD9, 0x9B, 0x4D, 0x14}; // b main+0x1737DE4
+
+constexpr auto CLOCK_CARRY_SETUP_1_0_0 =
+    WithWords(CLOCK_CARRY_SETUP, {{0x0, 0xD001B7AE}}); // adrp x14, main+0x4E2D000
+
+constexpr auto CLOCK_CARRY_DONE_1_0_0 =
+    WithWords(CLOCK_CARRY_DONE, {{0x14, 0x17B26352}}); // b main+0x3D0E84
+
+constexpr std::array CLOCK_CARRY_RECORDS_1_0_0{
+    BuiltinPatchRecord{0x3D0E80, CLOCK_CARRY_HOOK_1_0_0, CLOCK_CARRY_ORIGINAL},
+    BuiltinPatchRecord{0x1737DE4, CLOCK_CARRY_ENTRY,
+                       std::span{CLOCK_CARRY_PADDING}.first(CLOCK_CARRY_ENTRY.size())},
+    BuiltinPatchRecord{0x1737F48, CLOCK_CARRY_RANGE_CHECK,
+                       std::span{CLOCK_CARRY_PADDING}.first(CLOCK_CARRY_RANGE_CHECK.size())},
+    BuiltinPatchRecord{0x1737FA8, CLOCK_CARRY_SETUP_1_0_0,
+                       std::span{CLOCK_CARRY_PADDING}.first(CLOCK_CARRY_SETUP.size())},
+    BuiltinPatchRecord{0x1738284, CLOCK_CARRY_LOOKUP,
+                       std::span{CLOCK_CARRY_PADDING}.first(CLOCK_CARRY_LOOKUP.size())},
+    BuiltinPatchRecord{0x1738384, CLOCK_CARRY_MISS,
+                       std::span{CLOCK_CARRY_PADDING}.first(CLOCK_CARRY_MISS.size())},
+    BuiltinPatchRecord{0x1738008, CLOCK_CARRY_HIT,
+                       std::span{CLOCK_CARRY_PADDING}.first(CLOCK_CARRY_HIT.size())},
+    BuiltinPatchRecord{0x1738068, CLOCK_CARRY_CALC,
+                       std::span{CLOCK_CARRY_PADDING}.first(CLOCK_CARRY_CALC.size())},
+    BuiltinPatchRecord{0x17380C8, CLOCK_CARRY_STORE,
+                       std::span{CLOCK_CARRY_PADDING}.first(CLOCK_CARRY_STORE.size())},
+    BuiltinPatchRecord{0x1738128, CLOCK_CARRY_DONE_1_0_0,
+                       std::span{CLOCK_CARRY_PADDING}.first(CLOCK_CARRY_DONE.size())},
+};
+constexpr std::array CLOCK_CARRY_STATE_1_0_0{BuiltinPatchState{0x4E2D000, 136}};
 
 // Dark's timer state at 0 and the water slots to 0x98.
 constexpr std::array DYNAMIC_FPS_STATES{BuiltinPatchState{0x4E9FE00, 0x98}};
@@ -583,6 +798,10 @@ constexpr std::array FPS_UNLOCK_STATES{
     BuiltinPatchState{0x4E9FE00, 0xA8},
     BuiltinPatchState{0x4E9EE00, 0x110},
 };
+// 1.0.0's BSS from 0x4E2A068 on, which nothing in 1.0.0 refers to.
+constexpr std::array DYNAMIC_FPS_STATES_1_0_0{BuiltinPatchState{0x4E2FE00, 0x98}};
+constexpr std::array FPS_UNLOCK_STATES_1_0_0{BuiltinPatchState{0x4E2FE00, 0xA8},
+                                             BuiltinPatchState{0x4E2EE00, 0x110}};
 
 // Text speed (port of NotRexed/Hookshot#402): main+0xAFE140 steps a text pane's letter
 // animation. At 0xAFE1B4, the start of the letters' block, s0 holds the frame time that moves
@@ -703,6 +922,37 @@ constexpr std::array WEB_CARRY_RECORDS{
                        std::span{WEB_CARRY_PADDING}.first(WEB_CARRY_DONE.size())},
 };
 constexpr std::array WEB_CARRY_STATE{BuiltinPatchState{0x4E9D100, 136}};
+// 1.0.0: the same alignment slots, 0x45D00 lower.
+constexpr std::array<u8, 4> WEB_CARRY_HOOK_1_0_0{0x8D, 0x2E, 0x44, 0x14}; // b main+0x1738544
+
+constexpr auto WEB_CARRY_SETUP_1_0_0 =
+    WithWords(WEB_CARRY_SETUP, {{0x0, 0xB001B7AE}}); // adrp x14, main+0x4E2D000
+
+constexpr auto WEB_CARRY_DONE_1_0_0 =
+    WithWords(WEB_CARRY_DONE, {{0x14, 0x17BBD0A6}}); // b main+0x62CB14
+
+constexpr std::array WEB_CARRY_RECORDS_1_0_0{
+    BuiltinPatchRecord{0x62CB10, WEB_CARRY_HOOK_1_0_0, WEB_CARRY_ORIGINAL},
+    BuiltinPatchRecord{0x1738544, WEB_CARRY_ENTRY,
+                       std::span{WEB_CARRY_PADDING}.first(WEB_CARRY_ENTRY.size())},
+    BuiltinPatchRecord{0x17385A8, WEB_CARRY_RANGE_CHECK,
+                       std::span{WEB_CARRY_PADDING}.first(WEB_CARRY_RANGE_CHECK.size())},
+    BuiltinPatchRecord{0x1738608, WEB_CARRY_SETUP_1_0_0,
+                       std::span{WEB_CARRY_PADDING}.first(WEB_CARRY_SETUP.size())},
+    BuiltinPatchRecord{0x1738804, WEB_CARRY_LOOKUP,
+                       std::span{WEB_CARRY_PADDING}.first(WEB_CARRY_LOOKUP.size())},
+    BuiltinPatchRecord{0x1738904, WEB_CARRY_MISS,
+                       std::span{WEB_CARRY_PADDING}.first(WEB_CARRY_MISS.size())},
+    BuiltinPatchRecord{0x1738668, WEB_CARRY_HIT,
+                       std::span{WEB_CARRY_PADDING}.first(WEB_CARRY_HIT.size())},
+    BuiltinPatchRecord{0x17386C8, WEB_CARRY_CALC,
+                       std::span{WEB_CARRY_PADDING}.first(WEB_CARRY_CALC.size())},
+    BuiltinPatchRecord{0x1738728, WEB_CARRY_STORE,
+                       std::span{WEB_CARRY_PADDING}.first(WEB_CARRY_STORE.size())},
+    BuiltinPatchRecord{0x1738868, WEB_CARRY_DONE_1_0_0,
+                       std::span{WEB_CARRY_PADDING}.first(WEB_CARRY_DONE.size())},
+};
+constexpr std::array WEB_CARRY_STATE_1_0_0{BuiltinPatchState{0x4E2D100, 136}};
 
 // Keep the manager's original bit test and both targets. After the first eligible request,
 // require one guest second between requests. The hook preserves x8-x11, SP and NZCV.
@@ -799,11 +1049,29 @@ constexpr std::array BUILTIN_PATCHES{
         .replaces = "Dynamic FPS by Dark (built-in)",
     },
     BuiltinPatch{
+        .name = FPS_UNLOCK_NAME,
+        .title_id = 0x0400486024DEC000,
+        .module = "main",
+        .build_id = "33FA6C2C23848282A77E8B88A0A93F4887C55920",
+        .records = FPS_UNLOCK_RECORDS_1_0_0,
+        .states = FPS_UNLOCK_STATES_1_0_0,
+        .hooks = FPS_UNLOCK_HOOKS_1_0_0,
+        .replaces = "Dynamic FPS by Dark (built-in)",
+    },
+    BuiltinPatch{
         .name = "Epona jump (FPS Unlock)",
         .title_id = 0x0400486024DEC000,
         .module = "main",
         .build_id = "E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348",
         .records = EPONA_JUMP_RECORDS,
+        .requires_patch = FPS_UNLOCK_NAME,
+    },
+    BuiltinPatch{
+        .name = "Epona jump (FPS Unlock)",
+        .title_id = 0x0400486024DEC000,
+        .module = "main",
+        .build_id = "33FA6C2C23848282A77E8B88A0A93F4887C55920",
+        .records = EPONA_JUMP_RECORDS_1_0_0,
         .requires_patch = FPS_UNLOCK_NAME,
     },
     BuiltinPatch{
@@ -815,12 +1083,29 @@ constexpr std::array BUILTIN_PATCHES{
         .states = DYNAMIC_FPS_STATES,
     },
     BuiltinPatch{
+        .name = "Dynamic FPS by Dark (built-in)",
+        .title_id = 0x0400486024DEC000,
+        .module = "main",
+        .build_id = "33FA6C2C23848282A77E8B88A0A93F4887C55920",
+        .records = DYNAMIC_FPS_RECORDS_1_0_0,
+        .states = DYNAMIC_FPS_STATES_1_0_0,
+    },
+    BuiltinPatch{
         .name = "OoT day/night clock (FPS Unlock)",
         .title_id = 0x0400486024DEC000,
         .module = "main",
         .build_id = "E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348",
         .records = CLOCK_CARRY_RECORDS,
         .states = CLOCK_CARRY_STATE,
+        .requires_patch = FPS_UNLOCK_NAME,
+    },
+    BuiltinPatch{
+        .name = "OoT day/night clock (FPS Unlock)",
+        .title_id = 0x0400486024DEC000,
+        .module = "main",
+        .build_id = "33FA6C2C23848282A77E8B88A0A93F4887C55920",
+        .records = CLOCK_CARRY_RECORDS_1_0_0,
+        .states = CLOCK_CARRY_STATE_1_0_0,
         .requires_patch = FPS_UNLOCK_NAME,
     },
     // The NVIDIA DLSS quality lowers Ocarina's render resolution under Max Resolution, since DLSS
@@ -884,6 +1169,15 @@ constexpr std::array BUILTIN_PATCHES{
         .build_id = "E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348",
         .records = WEB_CARRY_RECORDS,
         .states = WEB_CARRY_STATE,
+        .requires_patch = FPS_UNLOCK_NAME,
+    },
+    BuiltinPatch{
+        .name = "Deku Tree floor web (FPS Unlock)",
+        .title_id = 0x0400486024DEC000,
+        .module = "main",
+        .build_id = "33FA6C2C23848282A77E8B88A0A93F4887C55920",
+        .records = WEB_CARRY_RECORDS_1_0_0,
+        .states = WEB_CARRY_STATE_1_0_0,
         .requires_patch = FPS_UNLOCK_NAME,
     },
     BuiltinPatch{
@@ -1069,7 +1363,7 @@ LICHII_NO_INLINE std::optional<u64> GetParentApplicationId(const ContentProvider
     return provider == nullptr ? std::nullopt : provider->GetParentApplicationId(title_id);
 }
 std::vector<BuiltinCheatOverlap> FindBuiltinCheatOverlaps(
-    u64 title_id, std::span<const std::string_view> applied_patches,
+    u64 title_id, std::string_view build_id, std::span<const std::string_view> applied_patches,
     std::span<const Core::Memory::CheatEntry> cheats,
     std::span<const InstalledBuiltinHook> installed_hooks) {
     const auto stores =
@@ -1099,7 +1393,8 @@ std::vector<BuiltinCheatOverlap> FindBuiltinCheatOverlaps(
                                strnlen(cheat.definition.readable_name.data(),
                                        cheat.definition.readable_name.size())};
         for (const auto& patch : BUILTIN_PATCHES) {
-            if (patch.title_id != title_id || patch.module != "main" ||
+            if (patch.title_id != title_id || patch.build_id != build_id ||
+                patch.module != "main" ||
                 std::ranges::find(applied_patches, patch.name) == applied_patches.end()) {
                 continue;
             }
@@ -1131,9 +1426,9 @@ std::vector<BuiltinCheatOverlap> FindBuiltinCheatOverlaps(
 } // Anonymous namespace
 
 std::vector<BuiltinCheatOverlap> FindBuiltinCheatOverlaps(
-    u64 title_id, std::span<const std::string_view> applied_patches,
+    u64 title_id, std::string_view build_id, std::span<const std::string_view> applied_patches,
     std::span<const Core::Memory::CheatEntry> cheats) {
-    return FindBuiltinCheatOverlaps(title_id, applied_patches, cheats, {});
+    return FindBuiltinCheatOverlaps(title_id, build_id, applied_patches, cheats, {});
 }
 
 PatchManager::PatchManager(u64 title_id_,
@@ -1600,7 +1895,8 @@ std::vector<u8> PatchManager::PatchNSO(const std::vector<u8>& nso, const std::st
         }
         if (!patch.requires_patch.empty() || patch.skip_on_cheat_overlap) {
             const auto overlaps =
-                FindBuiltinCheatOverlaps(title_id, std::span{&patch.name, 1}, load_cheats());
+                FindBuiltinCheatOverlaps(title_id, build_id, std::span{&patch.name, 1},
+                                         load_cheats());
             if (!overlaps.empty()) {
                 LOG_INFO(Loader, "    - Skipping \"{}\": cheat \"{}\" overlaps the patch",
                          patch.name, overlaps.front().cheat);
@@ -1687,8 +1983,8 @@ std::vector<u8> PatchManager::PatchNSO(const std::vector<u8>& nso, const std::st
     }
 
     if (!applied.empty()) {
-        for (const auto& overlap :
-             FindBuiltinCheatOverlaps(title_id, applied, load_cheats(), installed_hooks)) {
+        for (const auto& overlap : FindBuiltinCheatOverlaps(title_id, build_id, applied,
+                                                            load_cheats(), installed_hooks)) {
             LOG_WARNING(Loader,
                         "Cheat \"{}\" writes {}+{:#x}..{:#x}, which built-in patch \"{}\" uses "
                         "for its {} at {}+{:#x}..{:#x}. The cheat still runs and overwrites it; "

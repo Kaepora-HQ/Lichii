@@ -1,8 +1,10 @@
 # Ocarina Dynamic FPS add-on
 
 `Dynamic FPS by Dark (built-in)` is a game Add-On, enabled by default for Ocarina.
-It targets title `0400486024DEC000`, module `main`, build ID
-`E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348` only. Max Resolution remains a
+It targets title `0400486024DEC000`, module `main`, in two builds:
+`E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348` (1.1.1) and
+`33FA6C2C23848282A77E8B88A0A93F4887C55920` (1.0.0). The offsets in this document
+are 1.1.1's; the 1.0.0 rows in `patch_manager.cpp` carry their own. Max Resolution remains a
 separate, default-on Add-On. Either can be disabled independently in Add-Ons;
 the existing disabled-add-on configuration persists that choice.
 

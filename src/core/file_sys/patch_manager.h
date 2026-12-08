@@ -80,10 +80,10 @@ struct BuiltinCheatOverlap {
     u64 patch_end;
 };
 
-// Checks the static stores of the enabled cheats against the records and state of the named
-// built-in patches.
+// Checks the static stores of the enabled cheats against the records and state the named
+// built-in patches have for the module's build.
 [[nodiscard]] std::vector<BuiltinCheatOverlap> FindBuiltinCheatOverlaps(
-    u64 title_id, std::span<const std::string_view> applied_patches,
+    u64 title_id, std::string_view build_id, std::span<const std::string_view> applied_patches,
     std::span<const Core::Memory::CheatEntry> cheats);
 
 // A centralized class to manage patches to games.

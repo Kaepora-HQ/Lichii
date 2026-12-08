@@ -158,6 +158,11 @@ constexpr u32 ReplayHookInstruction = 0x1426CD46;
 constexpr size_t HitstopHookOffset = sizeof(Loader::NSOHeader) + 0x2F53268;
 constexpr u32 HitstopOriginalInstruction = 0x5EA1B900;
 constexpr u32 HitstopHookInstruction = 0x1433CDBA;
+constexpr std::array<u8, 44> HitstopOriginal{
+    0x00, 0xB9, 0xA1, 0x5E, 0x09, 0x01, 0x38, 0x1E, 0x00, 0xD8, 0x21, 0x5E, 0x00, 0x39, 0x20,
+    0x1E, 0x00, 0x20, 0x30, 0x1E, 0xAA, 0x17, 0x00, 0x54, 0x00, 0x20, 0x31, 0x1E, 0x09, 0x18,
+    0x00, 0x54, 0x0A, 0x9B, 0x40, 0xB9, 0x3F, 0x05, 0x00, 0x71, 0x29, 0xC5, 0x9F, 0x1A,
+};
 constexpr size_t AmbientHookOffset = sizeof(Loader::NSOHeader) + 0x53F914;
 constexpr u32 AmbientOriginalInstruction = 0x1100077A;
 constexpr u32 AmbientHookInstruction = 0x14DC1C93;
@@ -558,13 +563,7 @@ std::vector<u8> MakeDynamicMain() {
     std::memcpy(nso.data() + HudHookOffset, &HudOriginalInstruction, sizeof(u32));
     std::memcpy(nso.data() + ReplayHookOffset, &ReplayOriginalInstruction, sizeof(u32));
     std::memcpy(nso.data() + AmbientHookOffset, &AmbientOriginalInstruction, sizeof(u32));
-    constexpr std::array<u8, 44> hitstop_original{
-        0x00, 0xB9, 0xA1, 0x5E, 0x09, 0x01, 0x38, 0x1E, 0x00, 0xD8, 0x21, 0x5E,
-        0x00, 0x39, 0x20, 0x1E, 0x00, 0x20, 0x30, 0x1E, 0xAA, 0x17, 0x00, 0x54,
-        0x00, 0x20, 0x31, 0x1E, 0x09, 0x18, 0x00, 0x54, 0x0A, 0x9B, 0x40, 0xB9,
-        0x3F, 0x05, 0x00, 0x71, 0x29, 0xC5, 0x9F, 0x1A,
-    };
-    std::copy(hitstop_original.begin(), hitstop_original.end(), nso.begin() + HitstopHookOffset);
+    std::copy(HitstopOriginal.begin(), HitstopOriginal.end(), nso.begin() + HitstopHookOffset);
     for (const auto& [offset, original] : GroundVelocityBranches) {
         std::memcpy(nso.data() + offset, &original, sizeof(original));
     }
@@ -919,6 +918,149 @@ TEST_CASE("Built-in FPS Unlock leaves a solver store changed by a user mod alone
     REQUIRE(std::equal(nso.begin() + site.cave, nso.begin() + site.cave + SolverRoutineSize,
                        patched.begin() + site.cave));
     REQUIRE(WordAt(patched, SolverSites[1].offset) == SolverSites[1].to_cave);
+}
+
+namespace {
+
+struct Site100 {
+    size_t offset;
+    u32 original;
+    u32 patched;
+};
+constexpr std::array<Site100, 3> DynamicFps100Sites{{
+    {0x6B5A08, 0x1E201828, 0x94D4C47E}, // fdiv s8, s1, s0 -> bl 0x3BE6C00
+    {0x8B228, 0x1E380009, 0x94ED6EB6},  // fcvtzs w9, s0 -> bl 0x3BE6D00
+    {0x8B22C, 0x1B097D08, 0xD503201F},  // mul w8, w8, w9 -> nop
+}};
+constexpr std::array<Site100, 17> FpsUnlock100Sites{{
+    {0x3C2260, 0xD503237F, 0x14E09188},  // pacibsp -> b 0x3BE6880
+    {0x3C2294, 0xBD401100, 0x94E0927B},  // ldr s0, [x8, #0x10] -> bl 0x3BE6C80
+    {0x2F15B0, 0x1E38000B, 0x14E3D654},  // fcvtzs w11, s0 -> b 0x3BE6F00
+    {0x3234310, 0x1E390008, 0x1426CB06}, // fcvtzu w8, s0 -> b 0x3BE6F28
+    {0x2EFE218, 0x5EA1B900, 0x1433A34E}, // fcvtzs s0, s8 -> b 0x3BE6F50
+    {0x52BFF4, 0x11000779, 0x14DAEADB},  // add w25, w27, #1 -> b 0x3BE6B60
+    {0x1F87EC, 0x5400178C, 0xD503201F},  // b.gt -> nop
+    {0x1F65E0, 0x54001E2C, 0xD503201F},  // b.gt -> nop
+    {0x38389B8, 0x540016CC, 0xD503201F}, // b.gt -> nop
+    {0x25CEA98, 0x1E210801, 0x14586041}, // fmul s1, s0, s1 -> b 0x3BE6B9C
+    {0x3AFF178, 0x11000508, 0x14039E93}, // add w8, w8, #1 -> b 0x3BE6BC4
+    {0x3237A08, 0x1E390008, 0x1426BC2A}, // fcvtzu w8, s0 -> b 0x3BE6AB0
+    {0x32335C8, 0x1E390008, 0x1426CD44}, // fcvtzu w8, s0 -> b 0x3BE6AD8
+    {0x1B092C, 0xBD428D00, 0x94E8D875},  // ldr s0, [x8, #0x28c] -> bl 0x3BE6B00
+    {0x181664, 0x1E270100, 0x94E99527},  // fmov s0, w8 -> bl 0x3BE6B00
+    {0x2BCC8B0, 0xBD428D00, 0x94406894}, // ldr s0, [x8, #0x28c] -> bl 0x3BE6B00
+    {0x2BCE138, 0xBD428D02, 0x9440627E}, // ldr s2, [x8, #0x28c] -> bl 0x3BE6B30
+}};
+constexpr std::array<Site100, 3> Companion100Sites{{
+    {0x2BE6F50, 0x54000145, 0x143FFF94}, // b.pl -> b 0x3BE6DA0
+    {0x3D0E80, 0x1E380008, 0x144D9BD9},  // fcvtzs w8, s0 -> b 0x1737DE4
+    {0x62CB10, 0x1E380016, 0x14442E8D},  // fcvtzs w22, s0 -> b 0x1738544
+}};
+constexpr std::array<std::span<const Site100>, 3> All100Sites{DynamicFps100Sites, FpsUnlock100Sites,
+                                                              Companion100Sites};
+constexpr std::array<SolverSite, 2> Solver100Sites{{
+    {sizeof(Loader::NSOHeader) + 0x384C854, sizeof(Loader::NSOHeader) + 0x3BE6E00, 0x140E696B,
+     0x17F19678},
+    {sizeof(Loader::NSOHeader) + 0x384D980, sizeof(Loader::NSOHeader) + 0x3BE6E80, 0x140E6540,
+     0x17F19AA3},
+}};
+
+size_t Main100Offset(size_t module_offset) {
+    return sizeof(Loader::NSOHeader) + module_offset;
+}
+
+std::string Hex100(const std::vector<u8>& nso, size_t module_offset, size_t size) {
+    return Common::HexToString(std::span{nso}.subspan(Main100Offset(module_offset), size));
+}
+
+std::vector<u8> MakeFpsMain100() {
+    auto nso = MakeMain100();
+    nso.resize(Main100Offset(0x4E30000));
+    Loader::NSOHeader header;
+    std::memcpy(&header, nso.data(), sizeof(header));
+    header.segments[2].location = 0x47E9000;
+    header.segments[2].size = 0x4EDCA0;
+    header.segments[2].bss_size = 0x159360;
+    std::memcpy(nso.data(), &header, sizeof(header));
+    for (const auto sites : All100Sites) {
+        for (const auto& site : sites) {
+            std::memcpy(nso.data() + Main100Offset(site.offset), &site.original, sizeof(u32));
+        }
+    }
+    std::ranges::copy(HitstopOriginal, nso.begin() + Main100Offset(0x2EFE218));
+    std::memcpy(nso.data() + Main100Offset(0x25CEA9C), &TurnSpeedSecondInstruction, sizeof(u32));
+    for (const auto& site : Solver100Sites) {
+        PutSolverSite(nso, site.offset);
+    }
+    return nso;
+}
+
+} // Anonymous namespace
+
+TEST_CASE("Built-in FPS Unlock and its companions apply to Ocarina 1.0.0", "[patch_manager]") {
+    PatchManagerTestContext context;
+    const auto patched = context.Manager().PatchNSO(MakeFpsMain100(), "main");
+
+    for (const auto sites : All100Sites) {
+        for (const auto& site : sites) {
+            CHECK(WordAt(patched, Main100Offset(site.offset)) == site.patched);
+        }
+    }
+    for (const auto& site : Solver100Sites) {
+        CHECK(WordAt(patched, site.offset) == site.to_cave);
+        CHECK(Common::HexToString(std::span{patched}.subspan(site.cave, SolverRoutineSize - 4)) ==
+              SolverRoutine);
+        CHECK(WordAt(patched, site.cave + SolverRoutineSize - 4) == site.back);
+    }
+    CHECK(Hex100(patched, 0x3BE6C00, UnlockRoutineSize) ==
+          "2818201E4A9200B04A0138912BE03BD54C0140F94B0100F9CC0200B46B010CCB0DE03BD54E0180D2"
+          "AE09CE9A7F010EEBCB818B9A4C0540F94C0000B5EC030BAA6E010CCB8C0D8E8B4C0500F98201239E"
+          "A301239E4218231E4208211EE300001C4268231EC300001C4278231E4840201EC0035FD61F2003D5"
+          "0AD7A33C0000C040");
+    CHECK(Hex100(patched, 0x3BE6880, SoundGate.size() / 2) ==
+          "509200B010823A9102030035898100D029F545F9290140F9301140BD11102E1E0022311EAA010054"
+          "120240BD522A301E4022311ECB000054523A311E120200BD29008052090600B90A000014120200BD"
+          "1F0600B9C0035FD61F2003D529008052090600B903000014090640B9690000347F2303D55C6E1F17"
+          "C0035FD6");
+    CHECK(Hex100(patched, 0x3BE6F00, 40) ==
+          "ED3BBDA9EF4301A9FE1300F96D820D911C000094EB030D2AFE1340F9EF4341A9ED3BC3A8A4291C17");
+    CHECK(Hex100(patched, 0x3BE6B60, AmbientRoutineSize) ==
+          "ED3BBDA9EF4301A9FE1300F98D0B018B8E8100D0CEF545F9CE0140F9C01140BD0001009479030D0B"
+          "001840BDFE1340F9EF4341A9ED3BC3A818152517");
+    CHECK(Hex100(patched, 0x3BE6DA0, EponaRoutineSize) ==
+          "25020054E99100D0296143F9A90100B42A1140B96A01003409F0A7525F01096B020100544901261E"
+          "3F010071AD00005429010A6B2955895A3F094071490000545D00C0176500C017");
+    CHECK(Hex100(patched, 0x1737FA8, 20) == "AEB701D0CE0100916DF200910F008052B3000014");
+    CHECK(Hex100(patched, 0x1738128, 24) == "ED2340F90D421BD5F04741ADEF4341A9ED3BC5A85263B217");
+    CHECK(Hex100(patched, 0x1738608, 20) == "AEB701B0CE0104916DE223910F0080527B000014");
+    CHECK(Hex100(patched, 0x1738868, 24) == "ED2340F90D421BD5F04741ADEF4341A9ED3BC5A8A6D0BB17");
+}
+
+TEST_CASE(
+    "Built-in Dynamic FPS takes FPS Unlock's place on Ocarina 1.0.0 and the companions follow",
+    "[patch_manager]") {
+    PatchManagerTestContext context;
+    Settings::values.disabled_addons[OcarinaTitleId] = {std::string{FpsUnlock}};
+    const auto nso = MakeFpsMain100();
+    const auto patched = context.Manager().PatchNSO(nso, "main");
+
+    CHECK(Hex100(patched, 0x3BE6C00, DynamicRoutineSize) ==
+          "2818201E4A9200B04A0138912BE03BD54C0140F94B0100F9CC0200B46B010CCB0DE03BD54E0180D2"
+          "AE09CE9A7F010EEBCB818B9A4C0540F94C0000B5EC030BAA6E010CCB8C0D8E8B4C0500F98201239E"
+          "A301239E4218231E4208211EC300001C0309231E4020231E4D0000544840201EC0035FD60AD7833F");
+    CHECK(WordAt(patched, Main100Offset(0x3BE6C00 + DynamicRoutineSize)) == 0);
+    for (const auto& site : DynamicFps100Sites) {
+        CHECK(WordAt(patched, Main100Offset(site.offset)) == site.patched);
+    }
+    for (const auto& site : FpsUnlock100Sites) {
+        CHECK(WordAt(patched, Main100Offset(site.offset)) == site.original);
+    }
+    for (const auto& site : Companion100Sites) {
+        CHECK(WordAt(patched, Main100Offset(site.offset)) == site.original);
+    }
+    for (const auto& site : Solver100Sites) {
+        CHECK(WordAt(patched, site.offset) == SolverCutInstruction);
+    }
 }
 
 TEST_CASE("Built-in Dynamic FPS leaves all step counters untouched", "[patch_manager]") {
@@ -1672,10 +1814,13 @@ TEST_CASE("Unchecked add-on lists store off-by-default built-ins when checked", 
 
 namespace {
 
+constexpr std::string_view Ocarina100BuildIdHex = "33FA6C2C23848282A77E8B88A0A93F4887C55920";
+
 std::vector<FileSys::BuiltinCheatOverlap> CheatOverlaps(
-    std::string_view cheats, std::initializer_list<std::string_view> applied) {
+    std::string_view cheats, std::initializer_list<std::string_view> applied,
+    std::string_view build_id = OcarinaBuildIdHex) {
     const std::vector<std::string_view> names{applied};
-    return FileSys::FindBuiltinCheatOverlaps(OcarinaTitleId, names,
+    return FileSys::FindBuiltinCheatOverlaps(OcarinaTitleId, build_id, names,
                                              Core::Memory::TextCheatParser{}.Parse(cheats));
 }
 
@@ -1689,6 +1834,14 @@ std::string StoresCheat(std::string_view name, u64 begin, u64 end) {
 }
 
 } // Anonymous namespace
+
+TEST_CASE("Built-in patch overlap check reads the rows of the module's build only",
+          "[patch_manager]") {
+    // FPS Unlock's first site on 1.0.0. No 1.1.1 row uses it.
+    const auto cheat = StoresCheat("Timer site of 1.0.0", 0x6B5A08, 0x6B5A0C);
+    CHECK(CheatOverlaps(cheat, {FpsUnlock}).empty());
+    CHECK(CheatOverlaps(cheat, {FpsUnlock}, Ocarina100BuildIdHex).size() == 1);
+}
 
 TEST_CASE("Built-in patch overlap check names the cheat, the patch and both ranges",
           "[patch_manager]") {
